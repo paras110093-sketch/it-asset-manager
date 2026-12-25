@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IT Asset Manager — Live Demo</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#14213d;--mute:#5c6b78;--line:#d8e0e6;--accent:#0d6efd;--danger:#dc3545}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+h1{margin:0;font-size:1.7rem}
+.sub{margin:4px 0 0;color:var(--mute);font-size:.92rem}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
+.nav a,.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;color:var(--ink);text-decoration:none;font-weight:600;font-size:.9rem;cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:var(--danger);border-color:#f3c6cb;padding:5px 10px;font-size:.82rem}
+.note{background:#eef4ff;border:1px solid #cfe0ff;color:#1b3b7a;padding:10px 14px;border-radius:10px;font-size:.88rem;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.stat b{display:block;font-size:1.5rem}
+.stat span{color:var(--mute);font-size:.82rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+input,select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--ink)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.bar input{flex:1;min-width:200px}
+.bar select{width:auto;min-width:160px}
+.err{color:var(--danger);font-size:.88rem;margin-top:8px;min-height:1.2em}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;font-size:.9rem;white-space:nowrap}
+th{background:#f0f3f7;font-size:.82rem;text-transform:uppercase;letter-spacing:.03em;color:var(--mute)}
+.empty{text-align:center;color:var(--mute);padding:28px 12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>IT Asset Manager</h1>
+      <p class="sub">Track computers, printers and IT equipment with duplicate serial check &amp; CSV export.</p>
+    </div>
+    <div class="nav">
+      <a href="https://paras110093-sketch.github.io/Portfolio/">← Portfolio</a>
+      <a href="https://github.com/paras110093-sketch/it-asset-manager" target="_blank" rel="noopener">GitHub Source (Python)</a>
+    </div>
+  </div>
+  <div class="note">Live browser version matching <code>asset_manager.py</code>. Data is stored locally in your browser (<code>localStorage</code>) and can be exported as <code>assets.csv</code>. No sample records are preloaded.</div>
+  <div class="stats" id="stats"></div>
+  <div class="card">
+    <form id="addForm">
+      <div class="form-grid">
+        <select id="type" required></select>
+        <input id="model" placeholder="Model (e.g. Dell Latitude 3420)" required>
+        <input id="serial" placeholder="Serial number" required>
+        <input id="assigned_to" placeholder="Assigned to (optional)">
+        <select id="status" required></select>
+        <button class="btn primary" type="submit">Add Asset</button>
+      </div>
+      <div class="err" id="err"></div>
+    </form>
+  </div>
+  <div class="bar">
+    <input id="q" placeholder="Search by model, serial, person or type...">
+    <select id="filterStatus"><option value="">All statuses</option></select>
+    <button class="btn" type="button" id="exportBtn">Export CSV</button>
+  </div>
+  <div class="card table-wrap" style="padding:0">
+    <table>
+      <thead><tr><th>ID</th><th>Type</th><th>Model</th><th>Serial</th><th>Assigned To</th><th>Status</th><th>Added On</th><th></th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</div>
+<script>
+const TYPES = ["Desktop","Laptop","Printer","Monitor","Router","Other"];
+const STATUSES = ["In use","In stock","Under repair","Retired"];
+const KEY = "it_asset_manager_v1";
+const esc = s => String(s).replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+let assets = JSON.parse(localStorage.getItem(KEY) || "[]");
+
+const typeEl = document.getElementById("type");
+const statusEl = document.getElementById("status");
+const filterEl = document.getElementById("filterStatus");
+TYPES.forEach(t => typeEl.add(new Option(t, t)));
+STATUSES.forEach(s => { statusEl.add(new Option(s, s)); filterEl.add(new Option(s, s)); });
+
+function save(){ localStorage.setItem(KEY, JSON.stringify(assets)); }
+function nextId(){ return assets.reduce((m, a) => Math.max(m, Number(a.id)||0), 0) + 1; }
+
+function render(){
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  const f = filterEl.value;
+  const counts = {Total: assets.length};
+  STATUSES.forEach(s => counts[s] = assets.filter(a => a.status === s).length);
+  document.getElementById("stats").innerHTML = Object.entries(counts)
+    .map(([k,v]) => `<div class="stat"><b>${v}</b><span>${esc(k)}</span></div>`).join("");
+
+  const rows = assets.filter(a => {
+    const matchQ = !q || [a.id,a.type,a.model,a.serial,a.assigned_to,a.status].join(" ").toLowerCase().includes(q);
+    return matchQ && (!f || a.status === f);
+  });
+  const tbody = document.getElementById("tbody");
+  if(!rows.length){
+    tbody.innerHTML = `<tr><td colspan="8" class="empty">No assets found. Add your first asset above.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map(a => `<tr>
+    <td>${esc(a.id)}</td><td>${esc(a.type)}</td><td>${esc(a.model)}</td><td>${esc(a.serial)}</td>
+    <td>${esc(a.assigned_to)}</td>
+    <td><select data-id="${esc(a.id)}" class="stSel">${STATUSES.map(s => `<option ${s===a.status?"selected":""}>${esc(s)}</option>`).join("")}</select></td>
+    <td>${esc(a.added_on)}</td>
+    <td><button class="btn danger" data-del="${esc(a.id)}">Delete</button></td>
+  </tr>`).join("");
+  tbody.querySelectorAll(".stSel").forEach(sel => sel.onchange = () => {
+    const item = assets.find(x => String(x.id) === sel.dataset.id);
+    if(item){ item.status = sel.value; save(); render(); }
+  });
+  tbody.querySelectorAll("[data-del]").forEach(btn => btn.onclick = () => {
+    assets = assets.filter(x => String(x.id) !== btn.dataset.del); save(); render();
+  });
+}
+
+document.getElementById("addForm").onsubmit = e => {
+  e.preventDefault();
+  const err = document.getElementById("err"); err.textContent = "";
+  const model = document.getElementById("model").value.trim();
+  const serial = document.getElementById("serial").value.trim();
+  const assigned_to = document.getElementById("assigned_to").value.trim() || "-";
+  if(!model || !serial){ err.textContent = "Model and serial number are required."; return; }
+  if(assets.some(a => a.serial.toLowerCase() === serial.toLowerCase())){
+    err.textContent = "An asset with this serial number already exists."; return;
+  }
+  assets.push({ id: nextId(), type: typeEl.value, model, serial, assigned_to, status: statusEl.value, added_on: new Date().toISOString().slice(0,10) });
+  save(); e.target.reset(); render();
+};
+document.getElementById("q").oninput = render;
+filterEl.onchange = render;
+document.getElementById("exportBtn").onclick = () => {
+  const fields = ["id","type","model","serial","assigned_to","status","added_on"];
+  const csvCell = v => `"${String(v ?? "").replace(/"/g,'""')}"`;
+  const lines = [fields.join(","), ...assets.map(a => fields.map(k => csvCell(a[k])).join(","))];
+  const blob = new Blob([lines.join("\n")], {type:"text/csv;charset=utf-8"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "assets.csv"; a.click(); URL.revokeObjectURL(a.href);
+};
+render();
+</script>
+</body>
+</html>
